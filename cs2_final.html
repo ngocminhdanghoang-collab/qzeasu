@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <title>CS2 2D - Shooting Fixed</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #1a1a1b; font-family: sans-serif; color: white; cursor: crosshair; }
+        canvas { display: block; }
+        .overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; background: rgba(0,0,0,0.85); z-index: 20; }
+        #freeze-menu { display: none; }
+        #timer { font-size: 80px; color: #f1c40f; font-weight: bold; }
+        .btn-group { display: flex; gap: 15px; margin-top: 20px; }
+        button { padding: 12px 30px; font-size: 18px; cursor: pointer; border: none; border-radius: 5px; font-weight: bold; }
+        .btn-t { background: #e67e22; } .btn-ct { background: #2980b9; }
+        .btn-w { background: #2ecc71; }
+        #spec-ui { position: absolute; top: 20%; width: 100%; text-align: center; display: none; color: #e74c3c; font-size: 30px; }
+    </style>
+</head>
+<body>
+
+<div id="team-menu" class="overlay">
+    <h1>CHỌN PHE</h1>
+    <div class="btn-group">
+        <button class="btn-t" onclick="selectTeam('T')">TERRORISTS</button>
+        <button class="btn-ct" onclick="selectTeam('CT')">COUNTER-TERRORISTS</button>
+    </div>
+</div>
+
+<div id="freeze-menu" class="overlay">
+    <h1>FREEZE TIME (10s) - CHỌN SÚNG</h1>
+    <div id="timer">10</div>
+    <div class="btn-group">
+        <button class="btn-w" onclick="selectWeapon('AK-47')">CHỌN AK-47</button>
+        <button class="btn-w" onclick="selectWeapon('AWP')">CHỌN AWP</button>
+    </div>
+</div>
+
+<div id="spec-ui">BẠN ĐÃ CHẾT - ĐANG QUAN SÁT <br> <button onclick="location.reload()" style="background:#555; color:white; margin-top:10px">CHƠI LẠI</button></div>
+
+<canvas id="gameCanvas"></canvas>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+canvas.width = window.innerWidth;
+canvas.height = window.innerHeight;
+
+const WEAPONS = {
+    "AK-47": { damage: 35, fireRate: 110, bulletSpeed: 20, color: "orange" },
+    "AWP": { damage: 250, fireRate: 1500, bulletSpeed: 45, color: "lime" }
+};
+
+let player = { x: 2000, y: 2000, hp: 100, team: '', weapon: 'AK-47', alive: true, lastShot: 0 };
+let allies = [], enemies = [], bullets = [], keys = {};
+let camera = { x: 2000 - canvas.width/2, y: 2000 - canvas.height/2 };
+let mouse = { x: 0, y: 0, isDown: false };
+let isFreezeTime = false, freezeTimer = 10;
+const WORLD_SIZE = 4000;
+
+function selectTeam(t) {
+    player.team = t;
+    document.getElementById('team-menu').style.display = 'none';
+    document.getElementById('freeze-menu').style.display = 'flex';
+    isFreezeTime = true;
+    let cd = setInterval(() => {
+        freezeTimer--;
+        document.getElementById('timer').innerText = freezeTimer;
+        if (freezeTimer <= 0) {
+            clearInterval(cd);
+            isFreezeTime = false;
+            document.getElementById('freeze-menu').style.display = 'none';
+            spawnBots();
+            requestAnimationFrame(gameLoop);
+        }
+    }, 1000);
+}
+
+function selectWeapon(w) { player.weapon = w; }
+
+function spawnBots() {
+    const eTeam = player.team === 'T' ? 'CT' : 'T';
+    for(let i=0; i<10; i++) allies.push({ x: Math.random()*WORLD_SIZE, y: Math.random()*WORLD_SIZE, hp: 100, team: player.team, lastShot: 0 });
+    for(let i=0; i<30; i++) enemies.push({ x: Math.random()*WORLD_SIZE, y: Math.random()*WORLD_SIZE, hp: 100, team: eTeam, lastShot: 0 });
+}
+
+// Lắng nghe chuột CHÍNH XÁC
+window.addEventListener('mousedown', () => { mouse.isDown = true; });
+window.addEventListener('mouseup', () => { mouse.isDown = false; });
+window.addEventListener('mousemove', (e) => {
+    mouse.x = e.clientX;
+    mouse.y = e.clientY;
+});
+window.addEventListener('keydown', (e) => keys[e.key.toLowerCase()] = true);
+window.addEventListener('keyup', (e) => keys[e.key.toLowerCase()] = false);
+
+function update() {
+    if (isFreezeTime) return;
+
+    let tx, ty;
+    if (player.alive) {
+        if (keys['w']) player.y -= 5; if (keys['s']) player.y += 5;
+        if (keys['a']) player.x -= 5; if (keys['d']) player.x += 5;
+        tx = player.x - canvas.width/2;
+        ty = player.y - canvas.height/2;
+
+        // XỬ LÝ BẮN SÚNG
+        let now = Date.now();
+        let w = WEAPONS[player.weapon];
+        if (mouse.isDown && now - player.lastShot > w.fireRate) {
+            // Tính toán góc bắn dựa trên camera
+            let worldMouseX = mouse.x + camera.x;
+            let worldMouseY = mouse.y + camera.y;
+            let angle = Math.atan2(worldMouseY - player.y, worldMouseX - player.x);
+
+            bullets.push({
+                x: player.x, y: player.y,
+                vx: Math.cos(angle) * w.bulletSpeed,
+                vy: Math.sin(angle) * w.bulletSpeed,
+                team: player.team, damage: w.damage, color: w.color
+            });
+            player.lastShot = now;
+        }
+        if (player.hp <= 0) {
+            player.alive = false;
+            document.getElementById('spec-ui').style.display = 'block';
+        }
+    } else {
+        let target = allies.length > 0 ? allies[0] : enemies[0];
+        if (target) { tx = target.x - canvas.width/2; ty = target.y - canvas.height/2; }
+    }
+
+    camera.x += (tx - camera.x) * 0.08;
+    camera.y += (ty - camera.y) * 0.08;
+
+    // AI BOT
+    [...allies, ...enemies].forEach(bot => {
+        let targets = bot.team === player.team ? enemies : (player.alive ? [player, ...allies] : allies);
+        if (targets.length > 0) {
+            let t = targets[0];
+            let dist = Math.hypot(t.x - bot.x, t.y - bot.y);
+            let angle = Math.atan2(t.y - bot.y, t.x - bot.x);
+            if (dist > 300) { bot.x += Math.cos(angle)*3; bot.y += Math.sin(angle)*3; }
+            if (Date.now() - bot.lastShot > 1000 && dist < 600) {
+                bullets.push({ x: bot.x, y: bot.y, vx: Math.cos(angle)*12, vy: Math.sin(angle)*12, team: bot.team, damage: 10, color: "white" });
+                bot.lastShot = Date.now();
+            }
+        }
+    });
+
+    // Va chạm
+    bullets.forEach((b, bi) => {
+        b.x += b.vx; b.y += b.vy;
+        [player, ...allies, ...enemies].forEach(ent => {
+            if (ent.hp > 0 && b.team !== ent.team && Math.hypot(ent.x - b.x, ent.y - b.y) < 20) {
+                ent.hp -= b.damage;
+                bullets.splice(bi, 1);
+            }
+        });
+        if (Math.abs(b.x - player.x) > 2000) bullets.splice(bi, 1);
+    });
+
+    allies = allies.filter(a => a.hp > 0);
+    enemies = enemies.filter(e => e.hp > 0);
+}
+
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.save();
+    ctx.translate(-camera.x, -camera.y);
+
+    // Vẽ Map
+    ctx.strokeStyle = "#444";
+    for(let i=0; i<=WORLD_SIZE; i+=100) {
+        ctx.beginPath(); ctx.moveTo(i,0); ctx.lineTo(i,WORLD_SIZE); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0,i); ctx.lineTo(WORLD_SIZE,i); ctx.stroke();
+    }
+
+    const drawE = (e, col) => {
+        if (e.hp <= 0) return;
+        ctx.fillStyle = col;
+        ctx.beginPath(); ctx.arc(e.x, e.y, 20, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = "red"; ctx.fillRect(e.x-15, e.y-30, 30, 4);
+        ctx.fillStyle = "green"; ctx.fillRect(e.x-15, e.y-30, (e.hp/100)*30, 4);
+    };
+
+    if (player.alive) drawE(player, player.team === 'T' ? "orange" : "dodgerblue");
+    allies.forEach(a => drawE(a, a.team === 'T' ? "orange" : "dodgerblue"));
+    enemies.forEach(e => drawE(e, e.team === 'T' ? "orange" : "dodgerblue"));
+
+    bullets.forEach(b => {
+        ctx.fillStyle = b.color;
+        ctx.beginPath(); ctx.arc(b.x, b.y, 4, 0, Math.PI*2); ctx.fill();
+    });
+
+    ctx.restore();
+
+    // Vẽ tâm ngắm tại tọa độ chuột màn hình
+    ctx.strokeStyle = "lime";
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(mouse.x, mouse.y, 10, 0, Math.PI*2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(mouse.x - 15, mouse.y); ctx.lineTo(mouse.x + 15, mouse.y); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(mouse.x, mouse.y - 15); ctx.lineTo(mouse.x, mouse.y + 15); ctx.stroke();
+}
+
+function gameLoop() {
+    update(); draw();
+    requestAnimationFrame(gameLoop);
+}
+</script>
+</body>
+</html>
